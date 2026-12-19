@@ -36,7 +36,6 @@ def is_valid_youtube_url(url: str) -> bool:
 
 def normalize_youtube_url(url: str) -> str:
     url = url.strip()
-    # Convert /shorts/VIDEO_ID?... into clean watch?v=VIDEO_ID
     shorts_match = re.search(r"youtube\.com/shorts/([A-Za-z0-9_-]{11})", url)
     if shorts_match:
         return f"https://www.youtube.com/watch?v={shorts_match.group(1)}"
@@ -50,11 +49,7 @@ def build_ydl_opts(extra_opts=None):
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
-        "extractor_args": {
-            "youtube": {
-                "player_client": ["tv", "mweb", "web"],
-            }
-        },
+        "force_ipv4": True,
     }
     cookie_file = get_cookie_file()
     if cookie_file:
@@ -65,11 +60,12 @@ def build_ydl_opts(extra_opts=None):
 
 @app.route("/")
 def home():
-    has_cookies = os.path.exists(SECRET_COOKIE_PATH)
     return jsonify({
         "status": "running",
         "message": "YT Downloader API is live",
-        "cookies_loaded": has_cookies,
+        "cookies_loaded": os.path.exists(SECRET_COOKIE_PATH),
+        "deno_installed": bool(shutil.which("deno")),
+        "ffmpeg_installed": bool(shutil.which("ffmpeg")),
         "yt_dlp_version": yt_dlp.version.__version__,
     })
 
@@ -107,8 +103,8 @@ def download_video():
     url = normalize_youtube_url(raw_url)
 
     format_map = {
-        "best": "best[ext=mp4]/best",
-        "720p": "best[height<=720][ext=mp4]/best[ext=mp4]/best",
+        "best": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+        "720p": "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best",
         "360p": "best[height<=360][ext=mp4]/best[ext=mp4]/best",
         "audio": "bestaudio[ext=m4a]/bestaudio",
     }
@@ -119,6 +115,9 @@ def download_video():
         "outtmpl": os.path.join(tmpdir, "%(title).80s.%(ext)s"),
         "restrictfilenames": True,
     })
+
+    if quality in ("best", "720p"):
+        ydl_opts["merge_output_format"] = "mp4"
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
