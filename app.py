@@ -17,6 +17,17 @@ ALLOWED_HOSTS = {
     "music.youtube.com",
 }
 
+SECRET_COOKIE_PATH = "/etc/secrets/cookies.txt"
+WRITABLE_COOKIE_PATH = "/tmp/cookies.txt"
+
+def get_cookie_file():
+    if os.path.exists(WRITABLE_COOKIE_PATH):
+        return WRITABLE_COOKIE_PATH
+    if os.path.exists(SECRET_COOKIE_PATH):
+        shutil.copyfile(SECRET_COOKIE_PATH, WRITABLE_COOKIE_PATH)
+        return WRITABLE_COOKIE_PATH
+    return None
+
 def is_valid_youtube_url(url: str) -> bool:
     try:
         parsed = urlparse(url.strip())
@@ -26,7 +37,12 @@ def is_valid_youtube_url(url: str) -> bool:
 
 @app.route("/")
 def home():
-    return jsonify({"status": "running", "message": "YT Downloader API is live"})
+    has_cookies = os.path.exists(SECRET_COOKIE_PATH) or os.path.exists(WRITABLE_COOKIE_PATH)
+    return jsonify({
+        "status": "running",
+        "message": "YT Downloader API is live",
+        "cookies_loaded": has_cookies,
+    })
 
 @app.route("/info", methods=["POST"])
 def get_info():
@@ -42,6 +58,9 @@ def get_info():
         "skip_download": True,
         "noplaylist": True,
     }
+    cookie_file = get_cookie_file()
+    if cookie_file:
+        ydl_opts["cookiefile"] = cookie_file
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -79,6 +98,9 @@ def download_video():
         "no_warnings": True,
         "restrictfilenames": True,
     }
+    cookie_file = get_cookie_file()
+    if cookie_file:
+        ydl_opts["cookiefile"] = cookie_file
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
