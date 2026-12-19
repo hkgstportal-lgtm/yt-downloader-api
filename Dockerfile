@@ -1,14 +1,13 @@
 FROM python:3.12-slim
 
+# Official Deno binary seedha /usr/local/bin mein copy karein
+COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    unzip \
     ffmpeg \
     ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-
-# Install Deno (default JS runtime required by yt-dlp)
-RUN curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh
+    && rm -rf /var/lib/apt/lists/* \
+    && deno --version
 
 WORKDIR /app
 COPY requirements.txt .
