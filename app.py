@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import tempfile
 from urllib.parse import urlparse
@@ -21,8 +22,6 @@ SECRET_COOKIE_PATH = "/etc/secrets/cookies.txt"
 WRITABLE_COOKIE_PATH = "/tmp/cookies.txt"
 
 def get_cookie_file():
-    if os.path.exists(WRITABLE_COOKIE_PATH):
-        return WRITABLE_COOKIE_PATH
     if os.path.exists(SECRET_COOKIE_PATH):
         shutil.copyfile(SECRET_COOKIE_PATH, WRITABLE_COOKIE_PATH)
         return WRITABLE_COOKIE_PATH
@@ -35,32 +34,55 @@ def is_valid_youtube_url(url: str) -> bool:
     except Exception:
         return False
 
+def normalize_youtube_url(url: str) -> str:
+    url = url.strip()
+    # Convert /shorts/VIDEO_ID?... into clean watch?v=VIDEO_ID
+    shorts_match = re.search(r"youtube\.com/shorts/([A-Za-z0-9_-]{11})", url)
+    if shorts_match:
+        return f"https://www.youtube.com/watch?v={shorts_match.group(1)}"
+    short_link = re.search(r"youtu\.be/([A-Za-z0-9_-]{11})", url)
+    if short_link:
+        return f"https://www.youtube.com/watch?v={short_link.group(1)}"
+    return url
+
+def build_ydl_opts(extra_opts=None):
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["tv", "mweb", "web"],
+            }
+        },
+    }
+    cookie_file = get_cookie_file()
+    if cookie_file:
+        opts["cookiefile"] = cookie_file
+    if extra_opts:
+        opts.update(extra_opts)
+    return opts
+
 @app.route("/")
 def home():
-    has_cookies = os.path.exists(SECRET_COOKIE_PATH) or os.path.exists(WRITABLE_COOKIE_PATH)
+    has_cookies = os.path.exists(SECRET_COOKIE_PATH)
     return jsonify({
         "status": "running",
         "message": "YT Downloader API is live",
         "cookies_loaded": has_cookies,
+        "yt_dlp_version": yt_dlp.version.__version__,
     })
 
 @app.route("/info", methods=["POST"])
 def get_info():
     data = request.get_json(silent=True) or {}
-    url = data.get("url", "").strip()
+    raw_url = data.get("url", "").strip()
 
-    if not is_valid_youtube_url(url):
+    if not is_valid_youtube_url(raw_url):
         return jsonify({"error": "Sahi YouTube video ya Shorts link dalein."}), 400
 
-    ydl_opts = {
-        "quiet": True,
-        "no_warnings": True,
-        "skip_download": True,
-        "noplaylist": True,
-    }
-    cookie_file = get_cookie_file()
-    if cookie_file:
-        ydl_opts["cookiefile"] = cookie_file
+    url = normalize_youtube_url(raw_url)
+    ydl_opts = build_ydl_opts({"skip_download": True})
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -76,11 +98,13 @@ def get_info():
 
 @app.route("/download", methods=["POST"])
 def download_video():
-    url = request.form.get("url", "").strip()
+    raw_url = request.form.get("url", "").strip()
     quality = request.form.get("quality", "720p")
 
-    if not is_valid_youtube_url(url):
+    if not is_valid_youtube_url(raw_url):
         return "Invalid YouTube URL", 400
+
+    url = normalize_youtube_url(raw_url)
 
     format_map = {
         "best": "best[ext=mp4]/best",
@@ -90,17 +114,11 @@ def download_video():
     }
 
     tmpdir = tempfile.mkdtemp(prefix="ytdl_")
-    ydl_opts = {
+    ydl_opts = build_ydl_opts({
         "format": format_map.get(quality, format_map["720p"]),
         "outtmpl": os.path.join(tmpdir, "%(title).80s.%(ext)s"),
-        "noplaylist": True,
-        "quiet": True,
-        "no_warnings": True,
         "restrictfilenames": True,
-    }
-    cookie_file = get_cookie_file()
-    if cookie_file:
-        ydl_opts["cookiefile"] = cookie_file
+    })
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
